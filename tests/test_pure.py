@@ -290,5 +290,87 @@ class TestStructure(unittest.TestCase):
         self.assertTrue(compileall.compile_dir(os.path.join(ROOT, "hr_ai_agents"), quiet=1, force=True))
 
 
+jd_core = load("jd_core", "runtime/jd_core.py")
+
+
+def _src(designation, w=None, dept="Network", age=100, key=None, **secs):
+    s = {"designation": designation, "department": dept, "age_days": age, "key": key, "sections": {k: list(v) for k, v in secs.items()}}
+    if w is not None:
+        s["weight"] = w
+    return s
+
+
+class TestJDDraft(unittest.TestCase):
+    def test_split_points_strips_html_contact_and_protected(self):
+        html = "<ul><li>Design core network routing</li><li>Contact jane@x.com for details</li><li>Male candidates only</li><li>Design core network routing</li></ul><p>Own vendor escalations; report weekly KPIs</p>"
+        pts = jd_core.split_points(html)
+        self.assertEqual(pts, ["Design core network routing", "Own vendor escalations", "Report weekly KPIs"])
+
+    def test_description_headings(self):
+        text = "About the role\nRuns the regional NOC team and its 24x7 operations.\nResponsibilities:\n- Manage incident response\n- Plan capacity\nRequirements\n- BGP, MPLS\n- 5+ years experience in telecom networks\n- Bachelor's degree in Engineering"
+        s = jd_core.sections_from_description(text)
+        self.assertEqual(s["summary"], ["Runs the regional NOC team and its 24x7 operations"])
+        self.assertEqual(s["responsibilities"], ["Manage incident response", "Plan capacity"])
+        self.assertIn("BGP, MPLS", s["skills"])
+        self.assertEqual(s["experience"], ["5+ years experience in telecom networks"])
+        self.assertEqual(s["education"], ["Bachelor's degree in Engineering"])
+        inline = jd_core.sections_from_description("Responsibilities: manage vendors; track SLAs")
+        self.assertEqual(inline["responsibilities"], ["Manage vendors", "Track SLAs"])
+
+    def test_title_match_and_weight(self):
+        self.assertEqual(jd_core.title_match("Network Engineer", "network engineer"), 1.0)
+        self.assertGreater(jd_core.title_match("Network Engineer", "Senior Network Engineer"), 0.85)
+        self.assertLess(jd_core.title_match("Network Engineer", "Senior Network Engineer"), 1.0)
+        self.assertLess(jd_core.title_match("Network Engineer", "HR Business Partner"), jd_core.TITLE_MATCH_AT)
+        self.assertEqual(jd_core.source_weight("Network Engineer", "Network", _src("HR Business Partner")), 0)
+        same = jd_core.source_weight("Network Engineer", "Network", _src("Network Engineer"))
+        other_dept_old = jd_core.source_weight("Network Engineer", "Network", _src("Network Engineer", dept="IT", age=900))
+        self.assertEqual(same, 1.0)
+        self.assertAlmostEqual(other_dept_old, 0.8 * 0.7)
+
+    def test_merge_counts_copied_jd_once(self):
+        a = _src("Network Engineer", key="JR::REQ-1::network engineer", responsibilities=["Manage incident response"])
+        b = _src("Network Engineer", key="JR::REQ-1::network engineer", responsibilities=["Manage incident response", "Plan capacity"])
+        merged = jd_core.merge_sources([a, b])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["sections"]["responsibilities"], ["Manage incident response", "Plan capacity"])
+
+    def test_confidence_from_agreement_and_evidence(self):
+        srcs = [
+            _src("Network Engineer", 1.0, responsibilities=["Manage incident response", "Plan network capacity"], experience=["5 years in telecom"]),
+            _src("Network Engineer", 1.0, responsibilities=["Managing incident responses", "Write runbooks"], experience=["5+ years experience"]),
+            _src("Network Engineer", 1.0, responsibilities=["Manage incident response"], experience=["6 years experience"]),
+        ]
+        d = jd_core.draft_from_history(srcs)
+        top = d["responsibilities"][0]
+        self.assertEqual(top["support"], 3)  # three wordings of the same point cluster together
+        self.assertEqual(top["pct"], 100)
+        self.assertTrue(d["experience"][0]["text"].startswith("5+ years of relevant experience"))
+        secs, overall = jd_core.summarise(d)
+        self.assertEqual(secs[1]["points"][0]["level"], "High")
+        self.assertTrue(0 < overall <= 100)
+        # a single matching JD is thin evidence: never High
+        one = jd_core.draft_from_history(srcs[:1])
+        self.assertLess(one["responsibilities"][0]["pct"], jd_core.MEDIUM)
+
+    def test_ai_points_scored_against_evidence(self):
+        srcs = [_src("Network Engineer", 1.0, responsibilities=["Manage incident response"]) for _ in range(3)]
+        ai = {"responsibilities": ["Manage incident response across the network", "Mentor junior engineers", "Must be under 35 years old"], "experience": ["5+ years"]}
+        out = jd_core.score_ai_points(srcs, ai)
+        texts = [p["text"] for p in out["responsibilities"]]
+        self.assertNotIn("Must be under 35 years old", texts)  # protected attribute dropped
+        self.assertEqual(out["responsibilities"][0]["origin"], "past")
+        self.assertGreaterEqual(out["responsibilities"][0]["pct"], jd_core.HIGH)
+        self.assertEqual(out["responsibilities"][1]["origin"], "new")
+        self.assertEqual(out["responsibilities"][1]["pct"], 0)
+        secs, _ = jd_core.summarise(out)
+        self.assertEqual(secs[1]["points"][1]["level"], "New")
+
+    def test_numeric_experience_field(self):
+        s = jd_core.sections_from_fields({"experience_required": 7, "expertise_skillset": "Python, SQL\nAirflow"})
+        self.assertEqual(s["experience"], ["7+ years of relevant experience"])
+        self.assertEqual(s["skills"], ["Python, SQL", "Airflow"])
+
+
 if __name__ == "__main__":
     unittest.main()

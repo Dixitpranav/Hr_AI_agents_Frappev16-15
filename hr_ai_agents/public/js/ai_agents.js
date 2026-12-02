@@ -280,6 +280,130 @@
     d.fields_dict.prompt.$input && d.fields_dict.prompt.$input.on("input", suggest);
   }
 
+  // ---------- Draft JD from past JDs (Workforce Plan, Job Requisition, Job Opening) ----------
+  const JD_TABLES = { "Job Requisition": "Job Requisition Role", "Workforce Plan": "Workforce Plan Position" };
+  const RICH = ["Text Editor", "HTML Editor"];
+  const JD_FIELDNAMES = ["role_description", "scope", "responsibilities", "expertise_skillset", "experience_required", "education", "qualifications", "description"];
+  const jdPill = (level, pct, support, origin) => {
+    if (origin === "new") return '<span class="ai-jd-pill ai-jd-new" title="' + __("Not found in any past JD of a similar role. Check it carefully.") + '">' + __("New, no precedent") + "</span>";
+    return '<span class="ai-jd-pill ai-jd-' + esc(level) + '" title="' + __("Found in {0} past JD(s) of similar roles", [support]) + '">' + esc(level) + " " + pct + "%" + (support ? " &middot; " + __("in {0} past JDs", [support]) : "") + "</span>";
+  };
+  function jdValue(fieldtype, points) {
+    if (["Int", "Float"].includes(fieldtype)) { const m = (points.join(" ").match(/(\d+(?:\.\d)?)/) || [])[1]; return m ? Number(m) : null; }
+    if (RICH.includes(fieldtype)) return points.length === 1 ? "<p>" + esc(points[0]) + "</p>" : "<ul>" + points.map((p) => "<li>" + esc(p) + "</li>").join("") + "</ul>";
+    if (fieldtype === "Data") return points.join("; ").slice(0, 140);
+    return points.length === 1 ? points[0] : points.map((p) => "- " + p).join("\n");
+  }
+  function jdFull(fieldtype, secs) {
+    if (RICH.includes(fieldtype)) return secs.map((s) => "<h4>" + esc(s.label) + "</h4>" + jdValue(fieldtype, s.points)).join("");
+    return secs.map((s) => s.label + "\n" + s.points.map((p) => "- " + p).join("\n")).join("\n\n");
+  }
+  function openDraftJd(frm) {
+    const childDt = JD_TABLES[frm.doctype];
+    const tdf = childDt && frm.meta.fields.find((df) => df.fieldtype === "Table" && df.options === childDt);
+    const rows = tdf ? frm.doc[tdf.fieldname] || [] : [];
+    const useRows = !!tdf && (rows.length > 0 || frm.doctype === "Workforce Plan");
+    const targetDt = useRows ? childDt : frm.doctype;
+    const selected = tdf && frm.fields_dict[tdf.fieldname] && frm.fields_dict[tdf.fieldname].grid ? frm.fields_dict[tdf.fieldname].grid.get_selected_children() : [];
+    const firstRow = (selected && selected[0]) || rows[0];
+    const rowLabel = (r) => __("Row {0}", [r.idx]) + ": " + (r.designation || __("(no designation)"));
+    const canWrite = () => frm.doc.docstatus === 0 && (frm.is_new() || !!(frm.perm && frm.perm[0] && frm.perm[0].write));
+    let last = null;
+
+    const fields = [];
+    if (useRows && rows.length) fields.push({ fieldname: "row", fieldtype: "Select", label: __("Role row"), options: rows.map(rowLabel).join("\n"), default: firstRow ? rowLabel(firstRow) : "" });
+    fields.push(
+      { fieldname: "designation", fieldtype: "Link", options: "Designation", label: __("Designation / role"), reqd: 1, default: (useRows ? firstRow && firstRow.designation : frm.doc.designation) || "" },
+      { fieldname: "jd_cb", fieldtype: "Column Break" },
+      { fieldname: "department", fieldtype: "Link", options: "Department", label: __("Department"), default: frm.doc.department || "" },
+      { fieldname: "use_ai", fieldtype: "Check", label: __("Word it with AI (if enabled on this site)"), default: 1 },
+      { fieldname: "jd_sb", fieldtype: "Section Break" },
+      { fieldname: "result", fieldtype: "HTML" },
+    );
+    const d = new frappe.ui.Dialog({
+      title: __("Draft JD from past JDs of similar roles"), size: "extra-large", fields,
+      primary_action_label: __("Draft JD"),
+      primary_action(v) { run(v); },
+    });
+    d.$wrapper.addClass("ai-jd-dialog");
+    const box = () => d.get_field("result").$wrapper;
+    const curRow = () => { const v = d.get_value("row"); return v ? rows.find((r) => rowLabel(r) === v) : null; };
+    if (d.fields_dict.row) d.fields_dict.row.df.onchange = () => { const r = curRow(); if (r && r.designation) d.set_value("designation", r.designation); };
+
+    function current() {
+      const src = useRows ? curRow() : frm.doc;
+      const out = {};
+      if (!src) return out;
+      JD_FIELDNAMES.forEach((f) => { if (src[f] && typeof src[f] !== "object") out[f] = String(src[f]).replace(/<[^>]+>/g, " ").slice(0, 1500); });
+      return out;
+    }
+    function picked(si) {
+      return box().find('.ai-jd-sec[data-s="' + si + '"] .ai-jd-pt').filter((_, el) => $(el).find("input").prop("checked")).map((_, el) => $(el).find(".ai-jd-text").text().trim()).get().filter(Boolean);
+    }
+    function pickedAll() { return (last.sections || []).map((s, i) => ({ label: s.label, points: picked(i) })).filter((s) => s.points.length); }
+    function put(fieldInfo, value) {
+      const target = useRows ? curRow() : null;
+      if (useRows && !target) return frappe.msgprint(__("Add a row to the table first, then choose it here."));
+      const doc = target || frm.doc;
+      const apply = () => {
+        if (target) { frappe.model.set_value(target.doctype, target.name, fieldInfo.fieldname, value); frm.refresh_field(tdf.fieldname); }
+        else frm.set_value(fieldInfo.fieldname, value);
+        frappe.show_alert({ message: __("Inserted into {0}. Review it, then Save.", [__(fieldInfo.label)]), indicator: "green" });
+      };
+      const had = doc[fieldInfo.fieldname];
+      if (had && String(had).replace(/<[^>]+>/g, "").trim()) frappe.confirm(__("{0} already has text. Replace it?", [__(fieldInfo.label)]), apply);
+      else apply();
+    }
+    function editable(fieldInfo) {
+      if (!fieldInfo || !canWrite()) return false;
+      const df = frappe.meta.get_docfield(useRows ? childDt : frm.doctype, fieldInfo.fieldname, frm.doc.name);
+      return !!df && !df.read_only;
+    }
+    function render(r) {
+      last = r;
+      const b = box();
+      if (!r || r.error) return b.html('<div class="ai-warn">' + esc((r && r.error) || __("Failed")) + "</div>");
+      const roles = (r.similar_roles || []).map((x) => esc(x.designation) + " (" + x.count + ")").join(", ");
+      const how = '<details class="ai-jd-how"><summary>' + __("How is confidence worked out?") + "</summary><div class='ai-muted'>" +
+        __("Each past JD is weighted by how closely its designation matches (same title = full weight), department (different = 80%) and age (older than 1 year = 85%, 2 years = 70%). A point's confidence is the share of that weight whose JDs contain the point, scaled down when there are fewer than about three well-matched JDs. Points the AI added that appear in no past JD are marked New. Confidence is calculated by the system, not by the AI.") + "</div></details>";
+      const mode = r.mode === "ai" ? __("Worded by AI ({0}) from past JDs; confidence from the past JDs.", [esc(r.model || "")]) : __("Taken from past JDs. No AI used.");
+      let html = '<div class="ai-jd-head"><span class="ai-jd-pill ai-jd-' + esc(r.overall_level) + ' ai-jd-big">' + __("Confidence") + ": " + esc(r.overall_level) + " " + r.overall + "%</span> " +
+        '<span class="ai-muted">' + __("Based on {0} past JD(s) of similar roles", [r.sources]) + (roles ? ": " + roles : "") + ". " + mode + "</span></div>" +
+        (r.note ? '<div class="ai-warn">' + esc(r.note) + "</div>" : "") + how;
+      (r.sections || []).forEach((s, si) => {
+        if (!s.points.length) return;
+        const f = (r.fields || {})[s.key];
+        html += '<div class="ai-card ai-jd-sec" data-s="' + si + '"><div class="ai-jd-sec-head"><div class="ai-card-title">' + esc(s.label) + " " + jdPill(s.level, s.pct, 0, "past") + "</div><div>" +
+          '<button class="btn btn-xs btn-default ai-jd-copy" data-s="' + si + '">' + __("Copy") + "</button>" +
+          (editable(f) ? ' <button class="btn btn-xs btn-primary ai-jd-ins" data-s="' + si + '">' + __("Insert into {0}", [esc(__(f.label))]) + "</button>" : "") + "</div></div>" +
+          s.points.map((p) => '<label class="ai-jd-pt"><input type="checkbox" checked> <span class="ai-jd-text" contenteditable="true">' + esc(p.text) + "</span> " + jdPill(p.level, p.pct, p.support, p.origin) + "</label>").join("") + "</div>";
+      });
+      const any = (r.sections || []).some((s) => s.points.length);
+      if (any) {
+        html += '<div class="ai-jd-foot"><button class="btn btn-sm btn-default ai-jd-copyall">' + __("Copy all selected") + "</button>" +
+          (editable(r.full_field) ? ' <button class="btn btn-sm btn-primary ai-jd-insfull">' + __("Insert full JD into {0}", [esc(__(r.full_field.label))]) + "</button>" : "") +
+          ' <span class="ai-muted">' + __("Untick points you do not want; click a point to edit its wording. Nothing is saved until you click Save on the form.") + "</span></div>";
+      }
+      b.html(html);
+      b.find(".ai-jd-copy").on("click", (e) => { const pts = picked($(e.currentTarget).data("s")); frappe.utils.copy_to_clipboard(pts.map((p) => "- " + p).join("\n")); });
+      b.find(".ai-jd-ins").on("click", (e) => { const si = $(e.currentTarget).data("s"); const s = r.sections[si]; const f = r.fields[s.key]; const pts = picked(si); if (!pts.length) return frappe.show_alert(__("Tick at least one point")); const v = jdValue(f.fieldtype, pts); if (v == null) return frappe.show_alert({ message: __("No number of years to insert"), indicator: "orange" }); put(f, v); });
+      b.find(".ai-jd-copyall").on("click", () => frappe.utils.copy_to_clipboard(jdFull("Text", pickedAll())));
+      b.find(".ai-jd-insfull").on("click", () => { const secs = pickedAll(); if (secs.length) put(r.full_field, jdFull(r.full_field.fieldtype, secs)); });
+    }
+    function run(v) {
+      d.get_primary_btn().prop("disabled", true).text(__("Reading past JDs..."));
+      box().html('<div class="ai-muted">' + __("Rohan is reading past JDs of similar roles...") + "</div>");
+      const r0 = useRows ? curRow() : null;
+      call("draft_jd", {
+        form_doctype: frm.doctype, target_doctype: targetDt, designation: v.designation, department: v.department || "",
+        role_type: (r0 && r0.role_type) || "", current: JSON.stringify(current()), exclude: frm.is_new() ? "" : frm.doc.name, use_ai: v.use_ai ? 1 : 0,
+      }).then((r) => { d.get_primary_btn().prop("disabled", false).text(__("Draft again")); render(r); })
+        .catch(() => d.get_primary_btn().prop("disabled", false).text(__("Draft JD")));
+    }
+    d.show();
+    if (d.get_value("designation")) run(d.get_values(true));
+  }
+
   function init() {
     const info = frappe.boot && frappe.boot.hr_ai_agents;
     if (!info || window.__hr_ai_init) return;
@@ -325,6 +449,11 @@
         frm.add_custom_button(__("Build data inventory"), () => call("build_dsr_inventory", { name: frm.doc.name }).then(() => frm.reload_doc()));
       },
     });
+    if ((info.agents || []).some((a) => a.name === "Rohan")) {
+      ["Workforce Plan", "Job Requisition", "Job Opening"].forEach((dt) => {
+        frappe.ui.form.on(dt, { refresh(frm) { frm.add_custom_button(__("Draft JD"), () => openDraftJd(frm), __("AI")); } });
+      });
+    }
     frappe.ui.form.on("Job Applicant", {
       refresh(frm) {
         if (frm.is_new()) return;

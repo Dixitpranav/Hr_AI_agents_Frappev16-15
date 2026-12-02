@@ -69,3 +69,16 @@
 .ai-suggest { margin: 4px 0 10px; font-size: 12.5px; }
 .ai-source { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 .ai-source-faq { background: #e8f3ff; color: #0b4a8c; } .ai-source-live { background: #fff4e0; color: #7a4a00; }
+/* ---- Draft JD popup ---- */
+.ai-jd-dialog .ai-card { margin-top: 10px; }
+.ai-jd-head { margin-bottom: 8px; line-height: 1.8; }
+.ai-jd-how { margin: 6px 0 4px; } .ai-jd-how summary { cursor: pointer; font-size: 12px; color: var(--text-muted); }
+.ai-jd-sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.ai-jd-pt { display: flex; align-items: baseline; gap: 6px; font-weight: normal; margin: 0; padding: 4px 0; border-top: 1px dashed var(--border-color, #eee); cursor: default; }
+.ai-jd-pt input { flex: none; margin: 0; }
+.ai-jd-text { flex: 1; outline: none; border-radius: 3px; padding: 0 2px; } .ai-jd-text:focus { background: var(--control-bg, #f4f4f4); }
+.ai-jd-pill { flex: none; display: inline-block; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
+.ai-jd-big { font-size: 13px; padding: 3px 10px; }
+.ai-jd-High { background: #d6f5e3; color: #0b6b36; } .ai-jd-Medium { background: #fff1d6; color: #7a4a00; }
+.ai-jd-Low { background: #fde2e1; color: #a01b1b; } .ai-jd-None, .ai-jd-new { background: #ececf4; color: #4a4a6a; }
+.ai-jd-foot { margin-top: 12px; }

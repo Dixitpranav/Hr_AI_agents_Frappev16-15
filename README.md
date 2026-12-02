@@ -8,7 +8,7 @@ Optional, role-based AI agents for the Vodafone HRMS hiring-to-exit flow, built 
 - Each user can switch agents off for themselves ("Turn AI off for me").
 - No workflow step ever waits for an agent. Uninstalling the app leaves the manual process exactly as it was.
 
-## What is in the app (version 0.4.0: Releases 1, 2 and 3, exports, knowledge base; Frappe v16, Copilot provider)
+## What is in the app (version 0.4.1: Releases 1, 2 and 3, exports, knowledge base; Frappe v16, Copilot provider)
 
 All agents are on by default once the app switch is on; a manager can disable any of them in *AI Agent Profile*. Roles shown are the starting roles and are editable.
 
@@ -19,7 +19,7 @@ All agents are on by default once the app switch is on; a manager can disable an
 | **Atlas** System Manager Reporter | System Manager + HR roles | Daily EOD report at 22:00 Asia/Qatar per Workforce Plan and Job Requisition, emailed as PDF; on-demand reports. Every figure is a database query saved as the report's snapshot. **Downloads (0.3.0):** ask Atlas for a report, list or count-by-group as Word or Excel; ERPNext builds the file (the model only picks the source), and a Download button appears under the answer. Saved reports also have Download > Word / Excel buttons (no model call). |
 | **Sentinel** Quality and Anomaly Reviewer | System Manager + HR roles | "Check completeness" on documents and a nightly scan: missing fields and anomalies with impact and suggested fix. |
 | **Asha** Workforce Planner | HR Manager + HR User | Plan pre-check, cost-per-head benchmark from your own history, prepares a draft Workforce Plan. |
-| **Rohan** Requisition Builder | HR Manager + HR User + Recruitment Specialist | Drafts job-description text per role, checks requisition cost against plan budget, prepares a draft Job Requisition from a plan. |
+| **Rohan** Requisition Builder | HR Manager + HR User + Recruitment Specialist | Drafts job-description text per role, checks requisition cost against plan budget, prepares a draft Job Requisition from a plan. **Draft JD** popup on Workforce Plan, Job Requisition and Job Opening (see below). |
 | **Vikram** Vendor Desk | Recruitment Specialist + HR User | Vendor scorecard and ranking for a new opening; drafts a vendor brief (never sends it). |
 | **Karim** CXO Briefer | HR Manager + HR User | Brief for an approver on any approval document; CXO approvals in progress with consistency issues; what is waiting for you. |
 | **Noor** Onboarding Concierge | HR User + HR Manager | Employee completeness and onboarding progress; reviewed updates to reporting line, department, designation, cost centre, branch, grade, employment type. |
@@ -64,6 +64,16 @@ Saves tokens without any model training. **AI FAQ** holds approved question/answ
 - **Candidates.** A thumbs-up on an AI answer that read no employee records (no record IDs or personal data, 40-6000 characters) creates a de-identified *Candidate* FAQ with no roles. Candidates are never served; HR reviews and approves them.
 - **Quick actions (AI Quick Action).** One-click chips in Ask AI that run a **read-only** tool live as the asking user, with no model (for example "My leave balance", "Open SLA alerts", "Employees onboarded against the latest Workforce Plan"). Tools that create records cannot be used. Permissions are those of the user, so a user without Employee access gets a refusal, not data. Results are rendered as tables and logged (tokens 0). Eight standard actions are seeded on install.
 - Popups for findings and permission checks now show tables (Severity, Finding, Why it matters, Suggested action).
+
+### Draft JD from past JDs (0.4.1)
+
+Workforce Plan, Job Requisition and Job Opening have **AI > Draft JD**. The popup reads the job-description text of past similar roles across the site and shows the suggested JD points by section (role summary, key responsibilities, skills and expertise, experience, education and qualifications). Each point, each section and the whole draft has a **confidence level** (High / Medium / Low with a %, and "in N past JDs").
+
+- **Where the points come from.** Past Job Requisition Role rows (role_description, scope, expertise_skillset, experience_required, education), Job Requisition descriptions, Job Opening descriptions (headings such as "Responsibilities" or "Requirements" are recognised) and the Designation description. Cancelled requisitions and the document being edited are left out. An opening copied from its requisition counts as one JD. Similar designations are matched by title words (for example, *Senior Network Engineer* counts for *Network Engineer*, but slightly less).
+- **Text only.** JD text of all past roles is read regardless of the user's record permissions, but the popup shows only JD wording and the designations used with counts. It never shows costs, people, or which requisition or opening a point came from. Lines with email addresses, phone numbers, links or protected attributes (age, gender, nationality, religion, marital status, ...) are dropped.
+- **Confidence is computed by the system, not by the AI.** Each past JD is weighted by designation match (same title = full weight), department (different = 80%) and age (over 1 year = 85%, over 2 years = 70%). A point's confidence is the share of that weight whose JDs contain the point (differently worded versions count as the same point), scaled down when there are fewer than about three well-matched JDs. The experience line ("N+ years") is the median of past JDs. Points the AI added that appear in no past JD are marked **New, no precedent**.
+- **AI wording is optional.** When model calls are approved, Rohan rewords and merges the past points into a clean JD (inclusive language, years only from the evidence). Otherwise, or if the AI is unavailable, the draft is the best-supported points taken directly from past JDs, at 0 tokens. Each draft is logged as a Rohan run.
+- **Copy or insert.** Untick points, click a point to edit its wording, then **Copy** a section or **Copy all selected**, or **Insert into &lt;field&gt;** for the chosen role row (Job Requisition) or **Insert full JD into Description** (Job Opening, or a requisition without role rows). Text Editor fields get a bulleted list and number fields get the years. Nothing is saved until the user clicks Save, so the normal validation, permissions and workflow apply. Workforce Plan positions have no JD fields, so the popup is copy-only there; choose the position row in the popup.
 
 ### My history
 
@@ -124,7 +134,7 @@ Agents call **Copilot (Azure AI Foundry)**, the model deployments behind Microso
 
 ## Tests
 
-- `python -m unittest discover -s tests` : pure-python unit tests (33: ATS maths, redaction, provider payloads and auth (Copilot API key / Entra ID, Azure OpenAI), SLA levels, no destructive tool in any release, every propose tool writes only proposals, roster/tool consistency, protected proposal fields, policy chunking).
+- `python -m unittest discover -s tests` : pure-python unit tests (40: ATS maths, redaction, provider payloads and auth (Copilot API key / Entra ID, Azure OpenAI), SLA levels, no destructive tool in any release, every propose tool writes only proposals, roster/tool consistency, protected proposal fields, policy chunking, JD drafting: point splitting, headings, designation matching, de-duplication, confidence, AI-point scoring).
 - `tests/integration_check.py <site>` and `tests/integration_r2.py <site>` : developer scripts for a throw-away bench site (see file headers). Release 1 script: 87 checks (install state, gating, ATS, logs and immutability, delete/edit guard, Sentinel, Tara, Atlas, AI path with a fake provider, budgets, opt-out, scheduler, reports). Release 2/3 script: 171 checks (incl. knowledge base (FAQ approval, role visibility, negation, staleness, candidates, quick actions), exports, ATS criteria refresh, agent consultation and access, my history, OCR: proposal apply/reject/stale/expiry, protected fields, every drafting agent, k-anonymity, policy search, workflow explanations, Auditor and tamper detection, compliance pack, data-subject inventory, purge, evals).
 
 ## Known limits

@@ -200,6 +200,15 @@ def ats_score(applicant):
 
 
 @frappe.whitelist()
+def draft_jd(form_doctype, target_doctype, designation, department=None, role_type=None, current=None, exclude=None, use_ai=1):
+    """Draft JD points from past JDs of similar roles, with code-computed confidence. Writes nothing to HR records."""
+    from hr_ai_agents.hr_ai_agents.agents import jd_draft
+
+    cur = frappe.parse_json(current) if current else {}
+    return _guard(lambda: jd_draft.draft(form_doctype, target_doctype, designation, department, role_type, cur if isinstance(cur, dict) else {}, exclude, use_ai))
+
+
+@frappe.whitelist()
 def ats_latest(applicant):
     if not frappe.has_permission("Job Applicant", "read", doc=applicant):
         frappe.throw(_("Not permitted"), frappe.PermissionError)
